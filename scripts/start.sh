@@ -60,8 +60,8 @@ if [ "${DISABLE_GENERATE_SETTINGS,,}" = true ]; then
       LogAction "GENERATING CONFIG"
       # Bootstrap from the local template without launching a second game process.
       cfg=/palworld/Pal/Saved/Config/LinuxServer
-    mkdir -p "$cfg" || exit 1
-    cp /palworld/DefaultPalWorldSettings.ini "$cfg/PalWorldSettings.ini" || exit 1
+      mkdir -p "$cfg" || exit 1
+      cp /palworld/DefaultPalWorldSettings.ini "$cfg/PalWorldSettings.ini" || exit 1
   fi
 else
   LogAction "GENERATING CONFIG"

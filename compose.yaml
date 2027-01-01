@@ -1,7 +1,7 @@
 ---
 services:
   palworld:
-    image: madnpc/palworld-server-docker:2.4.2-madnpc.3
+    image: madnpc/palworld-server-docker:2.4.2-madnpc.4
     pull_policy: never
     restart: unless-stopped
     container_name: palworld-server
@@ -25,5 +25,15 @@ services:
       SERVER_NAME: "palworld-server-docker by Thijs van Loef"
       SERVER_DESCRIPTION: "palworld-server-docker by Thijs van Loef"
       CROSSPLAY_PLATFORMS: "(Steam,Xbox,PS5,Mac)"
-    volumes:
+    volumes: &data
       - ./palworld:/palworld/
+
+  maintenance:
+    profiles: ["maintenance"]
+    image: madnpc/palworld-server-docker:2.4.2-madnpc.4-maintenance
+    pull_policy: never
+    restart: "no"
+    environment:
+      PUID: 1000
+      PGID: 1000
+    volumes: *data

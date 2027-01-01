@@ -1,3 +1,4 @@
+ARG VARIANT=slim
 FROM golang:1.25.12-alpine@sha256:56961d79ea8129efddcc0b8643fd8a5416b4e6228cfd477e3fd61deb2672c587 AS rcon-cli_builder
 
 ENV RCON_VERSION=0.10.3 GOTOOLCHAIN=local
@@ -24,11 +25,7 @@ ARG TARGETARCH
 # Ignoring the lack of a tag here because the tag is defined in the above FROM lines
 # and hadolint isn't aware of those.
 # hadolint ignore=DL3006
-FROM base-${TARGETARCH}
-
-LABEL name="madnpc/palworld-server-docker" \
-    org.opencontainers.image.authors="madnpc, Thijs van Loef" \
-    org.opencontainers.image.source="https://github.com/madnpc/palworld-server-docker"
+FROM base-${TARGETARCH} AS full-deps
 
 # Only the immutable snapshot source is used. APT still verifies Debian signatures.
 COPY locks/debian.list /tmp/debian.list
@@ -79,6 +76,34 @@ RUN set -eu; \
     ln -s /usr/local/sbin/knockd /usr/sbin/knockd; \
     setcap cap_net_raw=ep /usr/local/sbin/knockd; \
     find /usr/lib -name 'libpcap.so.0.8' -execdir cp '{}' libpcap.so.1 \;
+
+# The normal AMD64 server only needs the 64-bit Steam client library.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS slim-deps
+ARG TARGETARCH
+RUN test "$TARGETARCH" = amd64 || { echo "Use --build-arg VARIANT=full for ARM64" >&2; exit 1; }
+COPY --from=base-amd64 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY locks/debian.list /tmp/debian.list
+RUN set -eu; \
+    apt_snapshot() { apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt -o Dir::Etc::SourceList=/tmp/debian.list -o Dir::Etc::SourceParts=- -o Acquire::Retries=3 -o APT::Update::Error-Mode=any "$@"; }; \
+    apt_snapshot update; \
+    apt_snapshot install -y --no-install-recommends \
+        ca-certificates curl gettext-base jo jq netcat-traditional procps python3 tzdata; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupadd -g 1000 steam; \
+    useradd -u 1000 -g steam -m -s /bin/bash steam
+ENV LANG=C.UTF-8 USER=steam HOMEDIR=/home/steam PYTHONDONTWRITEBYTECODE=1
+COPY --chown=steam:steam --from=base-amd64 /home/steam/steamcmd/linux64/steamclient.so /home/steam/.steam/sdk64/steamclient.so
+COPY locks/tools-amd64.sha256 /tmp/tools-amd64.sha256
+RUN set -eu; cd /tmp; \
+    curl -fsSL --retry 3 -o supercronic https://github.com/aptible/supercronic/releases/download/v0.2.46/supercronic-linux-amd64; \
+    grep '  supercronic$' tools-amd64.sha256 | sha256sum --strict -c -; \
+    install -m 0755 supercronic /usr/local/bin/; rm supercronic
+
+# Keep the shared entrypoint, defaults and CLI identical across variants.
+FROM ${VARIANT}-deps AS app
+LABEL name="madnpc/palworld-server-docker" \
+    org.opencontainers.image.authors="madnpc, Thijs van Loef" \
+    org.opencontainers.image.source="https://github.com/madnpc/palworld-server-docker"
 
 # hadolint ignore=DL3044
 ENV HOME=/home/steam \
@@ -174,7 +199,7 @@ ENV BOX64_DYNAREC_STRONGMEM=1 \
     BOX64_DYNAREC_X87DOUBLE=0
 
 # Passed from Github Actions
-ARG GIT_VERSION_TAG=2.4.2-madnpc.3
+ARG GIT_VERSION_TAG=2.4.2-madnpc.4
 
 COPY ./scripts /home/steam/server/
 
@@ -205,3 +230,20 @@ HEALTHCHECK --start-period=5m \
 EXPOSE ${PORT} ${RCON_PORT}
 ENTRYPOINT ["/usr/local/bin/palctl"]
 CMD ["start"]
+
+# Offline maintenance adds only DepotDownloader and ICU to the runtime layers.
+FROM app AS maintenance
+RUN set -eu; cd /tmp; \
+    apt_snapshot() { apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt -o Dir::Etc::SourceList=/tmp/debian.list -o Dir::Etc::SourceParts=- -o Acquire::Retries=3 -o APT::Update::Error-Mode=any "$@"; }; \
+    apt_snapshot update; \
+    apt_snapshot install -y --no-install-recommends libicu76; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL --retry 3 -o DepotDownloader.zip https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-linux-x64.zip; \
+    grep '  DepotDownloader.zip$' tools-amd64.sha256 | sha256sum --strict -c -; \
+    python3 -c 'import zipfile; zipfile.ZipFile("DepotDownloader.zip").extract("DepotDownloader")'; \
+    install -m 0755 DepotDownloader /usr/local/bin/; rm DepotDownloader DepotDownloader.zip
+ENV USE_DEPOT_DOWNLOADER=true
+HEALTHCHECK NONE
+CMD ["update", "check"]
+
+FROM app AS runtime

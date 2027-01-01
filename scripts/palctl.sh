@@ -18,6 +18,10 @@ case "$1" in
     update|backup|saves) ;;
     *) echo "Unknown command. See palctl help." >&2; exit 2 ;;
 esac
+if [[ "$1" = update && "${2:-check}" =~ ^(apply|repair|install)$ ]] && ! command -v DepotDownloader >/dev/null; then
+    echo "Use the maintenance image for downloads: docker compose run --rm maintenance update $2" >&2
+    exit 2
+fi
 if [ "$(id -u)" = 0 ]; then
     if [ "$1" = update ] && [ "${2:-}" = install ]; then
         # An empty Docker volume is normally owned by root.

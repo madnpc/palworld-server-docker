@@ -2,6 +2,15 @@
 # shellcheck source=scripts/helper_functions.sh
 source "/home/steam/server/helper_functions.sh"
 
+if isTrue "$AUTO_PAUSE_ENABLED" && ! command -v knockd >/dev/null; then
+    LogError "AUTO_PAUSE_ENABLED requires the -full image."
+    exit 2
+fi
+if isTrue "$RCON_ENABLED" && ! command -v rcon-cli >/dev/null; then
+    LogError "RCON_ENABLED requires the -full image. REST API is available in the slim image."
+    exit 2
+fi
+
 if [ "${LOG_FILTER_ENABLED,,}" = true ]; then
     # Remove old FIFO to prevent deadlock on restart
     rm -f "${PalServerLog_fifo}"

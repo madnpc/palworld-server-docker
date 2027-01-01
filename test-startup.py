@@ -17,7 +17,10 @@ class Startup(unittest.TestCase):
         self.calls = []
         self.version = "42"
         self.fail = set()
+        (self.root / "steamcmd.sh").touch()
         for ctx in (patch.object(app, "ROOT", self.root),
+                    patch.object(app, "STEAM", self.root),
+                    patch.object(app.shutil, "which", return_value="/usr/local/bin/DepotDownloader"),
                     patch.dict(os.environ, {}, clear=True),
                     patch.object(app.subprocess, "run", self.download),
                     patch.object(app.subprocess, "check_output", self.query)):
@@ -111,6 +114,13 @@ class Startup(unittest.TestCase):
         with patch.object(app, "TARGET", "42"):
             self.invoke()
         self.assertEqual(self.calls, [])
+
+    def test_maintenance_without_steam(self):
+        (app.STEAM / "steamcmd.sh").unlink()
+        os.environ["USE_DEPOT_DOWNLOADER"] = "false"
+        self.version = "43"
+        self.invoke()
+        self.assertEqual(self.calls, ["query", "depot"])
 
     def test_one_fallback_without_second_login(self):
         self.version = "43"

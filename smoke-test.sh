@@ -9,11 +9,23 @@ run <<'TEST'
 test ! -e /home/steam/.mitmproxy/mitmproxy-ca.pem
 test ! -e /usr/local/share/ca-certificates/mitmproxy.crt
 for f in *.sh autopause/*.sh autopause/community/*.sh /usr/local/bin/{backup,restore,update}; do bash -n "$f"; done
-for cmd in supercronic rcon-cli DepotDownloader knockd mitmdump; do command -v "$cmd"; done
-/opt/mitmproxy-venv/bin/pip check
-mitmdump --version
+for cmd in supercronic curl jq jo nc envsubst pgrep setpriv flock pidof; do command -v "$cmd"; done
 supercronic -version
-knockd --version
+python3 -c 'import ctypes; ctypes.CDLL("/home/steam/.steam/sdk64/steamclient.so")'
+if command -v mitmdump; then
+    for cmd in rcon-cli DepotDownloader knockd; do command -v "$cmd"; done
+    /opt/mitmproxy-venv/bin/pip check
+    mitmdump --version
+    knockd --version
+else
+    test ! -e /home/steam/steamcmd
+    for cmd in rcon-cli knockd pip; do if command -v "$cmd"; then exit 1; fi; done
+    if command -v DepotDownloader; then
+        DepotDownloader --version
+    else
+        test ! -e /usr/lib/x86_64-linux-gnu/libicuuc.so.76
+    fi
+fi
 TEST
 run -e UPDATE_ON_BOOT=false -e ENABLE_INVADER_ENEMY=False -e LOG_FILTER_ENABLED=false -e ENABLE_PLAYER_LOGGING=false <<'TEST'
 mkdir -p /palworld/Pal/Binaries/Linux
@@ -27,6 +39,12 @@ grep -q 'bEnableInvaderEnemy=False' /palworld/Pal/Saved/Config/LinuxServer/PalWo
 test "$(stat -c %a rcon.yaml)" = 600
 TEST
 run -e COMMUNITY=true -e AUTO_PAUSE_ENABLED=true <<'TEST'
+if ! command -v mitmdump; then
+    rc=0
+    palctl start || rc=$?
+    test "$rc" = 2
+    exit 0
+fi
 source ./helper_functions.sh
 source ./autopause/init.sh
 test -s "$SSL_CERT_FILE"
@@ -34,14 +52,19 @@ test "$(stat -c %a /home/steam/.mitmproxy/mitmproxy-ca.pem)" = 600
 openssl verify -CAfile "$SSL_CERT_FILE" /home/steam/.mitmproxy/mitmproxy-ca.pem
 TEST
 # Even legacy settings must not initiate a download on start.
-run -e UPDATE_ON_BOOT=true -e AUTO_UPDATE_ENABLED=true -e LOG_FILTER_ENABLED=false -e ENABLE_PLAYER_LOGGING=false <<'TEST'
+run -e UPDATE_ON_BOOT=true -e AUTO_UPDATE_ENABLED=true -e AUTO_UPDATE_CRON_EXPRESSION='0 0 29 2 *' -e LOG_FILTER_ENABLED=false -e ENABLE_PLAYER_LOGGING=false <<'TEST'
 set -eu
 mkdir -p /palworld/Pal/Binaries/Linux
 cp /bin/true /palworld/Pal/Binaries/Linux/PalServer-Linux-Shipping
 printf '#!/bin/sh\necho started >>/palworld/ran\nsleep 1\n' >/palworld/PalServer.sh
 chmod 755 /palworld/PalServer.sh
 chown -R steam:steam /palworld
+expected=0
 for tool in /home/steam/steamcmd/steamcmd.sh /usr/local/bin/DepotDownloader /usr/local/bin/curl; do
+    if [ "$tool" != /usr/local/bin/curl ]; then
+        if [ ! -x "$tool" ]; then continue; fi
+        expected=$((expected+1))
+    fi
     printf '#!/bin/sh\necho failed >>/palworld/attempts\nexit 1\n' > "$tool"
     chmod 755 "$tool"
 done
@@ -54,10 +77,12 @@ rc=0
 timeout 15 palctl start || rc=$?
 test "$rc" = 2
 test ! -e /palworld/attempts
+touch /palworld/attempts
+chown steam:steam /palworld/attempts
 rc=0
 timeout 15 palctl update install || rc=$?
 test "$rc" = 2
-test "$(wc -l </palworld/attempts)" = 2
+test "$(wc -l </palworld/attempts)" = "$expected"
 echo "Start and installer separation: OK"
 TEST
 run <<'TEST'

@@ -182,7 +182,7 @@ def publish(stage, rollback):
 
 
 def install(repair, previous=None):
-    force_depot = os.getenv("USE_DEPOT_DOWNLOADER", "").lower() == "true" or (
+    force_depot = not (STEAM / "steamcmd.sh").exists() or os.getenv("USE_DEPOT_DOWNLOADER", "").lower() == "true" or (
         os.uname().machine == "aarch64" and os.sysconf("SC_PAGE_SIZE") != 4096)
     for depot in ([True] if force_depot else [False, True]):
         with tempfile.TemporaryDirectory(dir=ROOT, prefix=".pal-install-") as tmp:
@@ -232,6 +232,8 @@ def main():
 def perform(action):
     if action == "check":
         return check()
+    if not shutil.which("DepotDownloader"):
+        raise RuntimeError("Use the maintenance or full image to install game files")
     ready = installed(ROOT)
     if action == "install" and ready:
         log("Already installed; use update apply or repair.")
