@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!locks/
+!locks/*
+!scripts/
+!scripts/**
+**/.env*
+**/*.pem
+**/*.key
+**/__pycache__
+**/register.json
+**/update.json

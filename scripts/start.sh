@@ -68,8 +68,7 @@ if [ "${MULTITHREADING,,}" = true ]; then
     STARTCOMMAND+=("-useperfthreads" "-NoAsyncLoadingThread" "-UseMultithreadForDS" "-NumberOfWorkerThreadsServer=$(nproc --all)")
 fi
 
-LogAction "Checking for available container updates"
-container_version_check
+LogInfo "Container build: $(cat /home/steam/server/GIT_VERSION_TAG)"
 
 if [ "${DISABLE_GENERATE_SETTINGS,,}" = true ]; then
   LogAction "GENERATING CONFIG"

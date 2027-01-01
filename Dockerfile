@@ -1,7 +1,6 @@
-FROM golang:1.25.12-alpine AS rcon-cli_builder
+FROM golang:1.25.12-alpine@sha256:56961d79ea8129efddcc0b8643fd8a5416b4e6228cfd477e3fd61deb2672c587 AS rcon-cli_builder
 
-ARG RCON_VERSION="0.10.3"
-ARG RCON_TGZ_SHA1SUM=33ee8077e66bea6ee097db4d9c923b5ed390d583
+ENV RCON_VERSION=0.10.3 GOTOOLCHAIN=local
 
 WORKDIR /build
 
@@ -10,44 +9,32 @@ SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 
 ENV CGO_ENABLED=0
 RUN wget -q https://github.com/gorcon/rcon-cli/archive/refs/tags/v${RCON_VERSION}.tar.gz -O rcon.tar.gz \
-    && echo "${RCON_TGZ_SHA1SUM}" rcon.tar.gz | sha1sum -c - \
+    && echo e871753e970300ff4fade6bc7e39eb086fd7a87c772657870b071b9e5f0468fe rcon.tar.gz | sha256sum -c - \
     && tar -xzvf rcon.tar.gz \
     && rm rcon.tar.gz \
     && mv rcon-cli-${RCON_VERSION}/* ./ \
     && rm -rf rcon-cli-${RCON_VERSION} \
-    && go build -v ./cmd/gorcon
+    && go mod download && go mod verify && go build -mod=readonly -trimpath ./cmd/gorcon
 
-FROM cm2network/steamcmd:root-trixie AS base-amd64
+FROM cm2network/steamcmd:root-trixie@sha256:e6b6b3503bf0e41feafe12dc709c90151afba193e1292cac55d28a7d470b1493 AS base-amd64
 # Ignoring --platform=arm64 as this is required for the multi-arch build to continue to work on amd64 hosts
 # hadolint ignore=DL3029
-FROM --platform=arm64 sonroyaalmerol/steamcmd-arm64:root-trixie-2026-06-07 AS base-arm64
+FROM --platform=arm64 sonroyaalmerol/steamcmd-arm64:root-trixie-2026-06-07@sha256:550faa563cf0fb376e3642eacb13c6f7db4ef3ca18b3635fe60de122072f52a5 AS base-arm64
 ARG TARGETARCH
 # Ignoring the lack of a tag here because the tag is defined in the above FROM lines
 # and hadolint isn't aware of those.
 # hadolint ignore=DL3006
 FROM base-${TARGETARCH}
 
-LABEL maintainer="thijs@loef.dev" \
-      name="thijsvanloef/palworld-server-docker" \
-      github="https://github.com/thijsvanloef/palworld-server-docker" \
-      dockerhub="https://hub.docker.com/r/thijsvanloef/palworld-server-docker" \
-      org.opencontainers.image.authors="Thijs van Loef" \
-      org.opencontainers.image.source="https://github.com/thijsvanloef/palworld-server-docker"
+LABEL name="madnpc/palworld-server-docker" \
+    org.opencontainers.image.authors="madnpc, Thijs van Loef" \
+    org.opencontainers.image.source="https://github.com/madnpc/palworld-server-docker"
 
-# set envs
-# SUPERCRONIC: Latest releases available at https://github.com/aptible/supercronic/releases
-# RCON: Latest releases available at https://github.com/gorcon/rcon-cli/releases
-# DEPOT_DOWNLOADER: Latest releases available at https://github.com/SteamRE/DepotDownloader/releases
-# NOTICE: edit RCON_MD5SUM SUPERCRONIC_SHA1SUM when using binaries of another version or arch.
-ARG SUPERCRONIC_SHA1SUM_ARM64="639ab81a72771990790df7ee87d9acfe88e5fa83"
-ARG SUPERCRONIC_SHA1SUM_AMD64="5bcefed628e32adc08e32634db2d10e9230dbca0"
-ARG SUPERCRONIC_VERSION="0.2.46"
-ARG DEPOT_DOWNLOADER_VERSION="3.4.0"
-ARG KNOCK_VERSION="0.8.1"
-
-# update and install dependencies
-# hadolint ignore=DL3008
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Only the immutable snapshot source is used. APT still verifies Debian signatures.
+COPY locks/debian.list /tmp/debian.list
+RUN set -eu; \
+    apt_snapshot() { apt-get -o Dir::Etc::SourceList=/tmp/debian.list -o Dir::Etc::SourceParts=- -o Acquire::Retries=3 -o APT::Update::Error-Mode=any "$@"; }; \
+    apt_snapshot update && apt_snapshot install -y --no-install-recommends \
     procps \
     wget \
     gettext-base \
@@ -58,13 +45,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     libcap2-bin libpcap0.8 \
     ca-certificates \
-    python3 python3-venv python3-pip \
-    && (apt-get install -y --no-install-recommends libicu76 || apt-get install -y --no-install-recommends libicu72 || apt-get install -y --no-install-recommends libicu67) \
+    python3 python3-venv libicu76 openssl \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+ARG TARGETARCH
+COPY locks/mitmproxy-*.txt /tmp/
 RUN python3 -m venv /opt/mitmproxy-venv \
-    && /opt/mitmproxy-venv/bin/pip install --no-cache-dir mitmproxy \
+    && /opt/mitmproxy-venv/bin/pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r "/tmp/mitmproxy-$TARGETARCH.txt" \
+    && /opt/mitmproxy-venv/bin/pip check \
     && ln -s /opt/mitmproxy-venv/bin/mitmproxy /usr/local/bin/ \
     && ln -s /opt/mitmproxy-venv/bin/mitmdump /usr/local/bin/ \
     && ln -s /opt/mitmproxy-venv/bin/mitmweb /usr/local/bin/
@@ -74,31 +63,21 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY --from=rcon-cli_builder /build/gorcon /usr/bin/rcon-cli
 
-ARG TARGETARCH
-RUN case "${TARGETARCH}" in \
-        "amd64") SUPERCRONIC_SHA1SUM=${SUPERCRONIC_SHA1SUM_AMD64} ;; \
-        "arm64") SUPERCRONIC_SHA1SUM=${SUPERCRONIC_SHA1SUM_ARM64} ;; \
-    esac \
-    && wget --progress=dot:giga "https://github.com/aptible/supercronic/releases/download/v${SUPERCRONIC_VERSION}/supercronic-linux-${TARGETARCH}" -O supercronic \
-    && echo "${SUPERCRONIC_SHA1SUM}" supercronic | sha1sum -c - \
-    && chmod +x supercronic \
-    && mv supercronic /usr/local/bin/supercronic
-
-RUN case "${TARGETARCH}" in \
-        "amd64") DEPOT_DOWNLOADER_FILENAME=DepotDownloader-linux-x64.zip ;; \
-        "arm64") DEPOT_DOWNLOADER_FILENAME=DepotDownloader-linux-arm64.zip ;; \
-    esac \
-    && wget --progress=dot:giga "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_${DEPOT_DOWNLOADER_VERSION}/${DEPOT_DOWNLOADER_FILENAME}" -O DepotDownloader.zip \
-    && unzip DepotDownloader.zip \
-    && rm -rf DepotDownloader.xml \
-    && chmod +x DepotDownloader \
-    && mv DepotDownloader /usr/local/bin/DepotDownloader
-
-# install patched knockd (as same as https://github.com/itzg/docker-minecraft-server/blob/master/build/ubuntu/install-packages.sh)
-RUN wget --progress=dot:giga https://github.com/Metalcape/knock/releases/download/0.8.1/knock-${KNOCK_VERSION}-${TARGETARCH}.tar.gz -O /tmp/knock.tar.gz && \
-    tar -xf /tmp/knock.tar.gz -C /usr/local/ && rm /tmp/knock.tar.gz && \
-    ln -s /usr/local/sbin/knockd /usr/sbin/knockd && \
-    setcap cap_net_raw=ep /usr/local/sbin/knockd && \
+COPY locks/tools-*.sha256 /tmp/
+RUN set -eu; \
+    case "$TARGETARCH" in amd64) cpu=x64 ;; arm64) cpu=arm64 ;; *) exit 1 ;; esac; \
+    cd /tmp; \
+    wget -q "https://github.com/aptible/supercronic/releases/download/v0.2.46/supercronic-linux-$TARGETARCH" -O supercronic; \
+    wget -q "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-linux-$cpu.zip" -O DepotDownloader.zip; \
+    wget -q "https://github.com/Metalcape/knock/releases/download/0.8.1/knock-0.8.1-$TARGETARCH.tar.gz" -O knock.tar.gz; \
+    sha256sum --strict -c "tools-$TARGETARCH.sha256"; \
+    install -m 0755 supercronic /usr/local/bin/; \
+    unzip -q DepotDownloader.zip DepotDownloader; \
+    install -m 0755 DepotDownloader /usr/local/bin/; \
+    tar -xf knock.tar.gz -C /usr/local/; \
+    rm supercronic DepotDownloader.zip DepotDownloader knock.tar.gz; \
+    ln -s /usr/local/sbin/knockd /usr/sbin/knockd; \
+    setcap cap_net_raw=ep /usr/local/sbin/knockd; \
     find /usr/lib -name 'libpcap.so.0.8' -execdir cp '{}' libpcap.so.1 \;
 
 # hadolint ignore=DL3044
@@ -197,11 +176,11 @@ ENV BOX64_DYNAREC_STRONGMEM=1 \
     BOX64_DYNAREC_X87DOUBLE=0
 
 # Passed from Github Actions
-ARG GIT_VERSION_TAG=unspecified
+ARG GIT_VERSION_TAG=2.4.2-madnpc.1
 
 COPY ./scripts /home/steam/server/
 
-RUN chmod +x /home/steam/server/*.sh && \
+RUN chmod -R go-w /home/steam/server && chmod +x /home/steam/server/*.sh && \
     mv /home/steam/server/backup.sh /usr/local/bin/backup && \
     mv /home/steam/server/update.sh /usr/local/bin/update && \
     mv /home/steam/server/restore.sh /usr/local/bin/restore && \
@@ -212,25 +191,16 @@ RUN chmod +x /home/steam/server/autopause/*.sh && \
     ln -sf /home/steam/server/autopause/autopause.sh /usr/local/bin/autopause && \
     ln -sf /home/steam/server/autopause/knockd-ctl.sh /usr/local/sbin/knockd-ctl
 
-# AUTO_PAUSE with Community
-RUN mkdir -p /home/steam/.mitmproxy && \
-    openssl genrsa -out ca.key 2048 && \
-    openssl req -x509 -new -nodes -key ca.key -sha256 -days 3650 -out ca.crt -addext keyUsage=critical,keyCertSign -subj "/CN=rootca" && \
-    cat ca.key ca.crt > /home/steam/.mitmproxy/mitmproxy-ca.pem && \
-    rm ca.key && \
-    mv ca.crt /usr/local/share/ca-certificates/mitmproxy.crt && \
-    update-ca-certificates
-
 WORKDIR /home/steam/server
 
 # Make GIT_VERSION_TAG file to be able to check the version
-RUN echo $GIT_VERSION_TAG > GIT_VERSION_TAG
+RUN echo "$GIT_VERSION_TAG" > GIT_VERSION_TAG
 
 RUN touch rcon.yaml crontab && \
     mkdir -p /home/steam/Steam/package && \
     chown steam:steam /home/steam/Steam/package && \
     rm -rf /tmp/dumps && \
-    chmod o+w rcon.yaml crontab /home/steam/Steam/package && \
+    chmod 600 rcon.yaml crontab && \
     chown steam:steam -R /home/steam/server
 
 HEALTHCHECK --start-period=5m \
