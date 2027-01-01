@@ -57,6 +57,7 @@ fi
 # Process ID of su
 killpid="$!"
 wait "$killpid"
+server_status=$?
 
 mapfile -t backup_pids < <(pgrep backup)
 if [ "${#backup_pids[@]}" -ne 0 ]; then
@@ -73,3 +74,5 @@ if [ "${#restore_pids[@]}" -ne 0 ]; then
         tail --pid="$pid" -f 2>/dev/null
     done
 fi
+
+exit "$server_status"

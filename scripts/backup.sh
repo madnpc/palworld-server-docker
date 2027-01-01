@@ -4,7 +4,7 @@ source "/home/steam/server/helper_functions.sh"
 
 DiscordMessage "Backup" "${DISCORD_PRE_BACKUP_MESSAGE}" "in-progress" "${DISCORD_PRE_BACKUP_MESSAGE_ENABLED}" "${DISCORD_PRE_BACKUP_MESSAGE_URL}"
 if [ "${REST_API_ENABLED,,}" = true ]; then
-    save_server
+    save_server || exit 1
 fi
 
 DATE=$(date +"%Y-%m-%d_%H-%M-%S")
@@ -12,7 +12,7 @@ FILE_PATH="/palworld/backups/palworld-save-${DATE}.tar.gz"
 cd /palworld/Pal/ || exit
 
 LogAction "Creating backup"
-tar -zcf "$FILE_PATH" --exclude "backup" "Saved/"
+tar -zcf "$FILE_PATH" --exclude "backup" "Saved/" || exit 1
 
 if [ "$(id -u)" -eq 0 ]; then
     chown steam:steam "$FILE_PATH"

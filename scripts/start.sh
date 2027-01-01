@@ -2,10 +2,6 @@
 # shellcheck source=scripts/helper_functions.sh
 source "/home/steam/server/helper_functions.sh"
 
-# Helper Functions for installation & updates
-# shellcheck source=scripts/helper_install.sh
-source "/home/steam/server/helper_install.sh"
-
 dirExists "/palworld" || exit
 isWritable "/palworld" || exit
 isExecutable "/palworld" || exit
@@ -15,19 +11,7 @@ cd /palworld || exit
 # Get the architecture using dpkg
 architecture=$(dpkg --print-architecture)
 
-IsInstalled
-ServerInstalled=$?
-if [ "$ServerInstalled" == 1 ]; then
-    LogInfo "Server installation not detected."
-    LogAction "Starting Installation"
-    InstallServer
-fi
-
-# Always update on boot even if the server is installed, to prevent appmanifest issues
-if [ "$ServerInstalled" == 0 ] && [ "${UPDATE_ON_BOOT,,}" == true ]; then
-    rm /palworld/steamapps/appmanifest_2394010.acf
-    InstallServer
-fi
+python3 /home/steam/server/server_install.py boot || exit $?
 
 STARTCOMMAND=("./PalServer.sh")
 
@@ -108,7 +92,7 @@ if [ "${BACKUP_ENABLED,,}" = true ]; then
     supercronic -quiet -test -no-reap "/home/steam/server/crontab" || exit
 fi
 
-if [ "${AUTO_UPDATE_ENABLED,,}" = true ] && [ "${UPDATE_ON_BOOT}" = true ]; then
+if [ "${AUTO_UPDATE_ENABLED,,}" = true ]; then
     LogInfo "AUTO_UPDATE_ENABLED=${AUTO_UPDATE_ENABLED,,}"
     LogInfo "Adding cronjob for auto updating"
     echo "$AUTO_UPDATE_CRON_EXPRESSION bash /usr/local/bin/update" >> "/home/steam/server/crontab"

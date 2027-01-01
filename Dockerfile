@@ -93,7 +93,7 @@ ENV HOME=/home/steam \
     SERVER_PASSWORD= \
     SERVER_NAME= \
     ADMIN_PASSWORD= \
-    UPDATE_ON_BOOT=true \
+    UPDATE_ON_BOOT=false \
     RCON_ENABLED=false \
     RCON_PORT=25575 \
     QUERY_PORT=27015 \
@@ -176,7 +176,7 @@ ENV BOX64_DYNAREC_STRONGMEM=1 \
     BOX64_DYNAREC_X87DOUBLE=0
 
 # Passed from Github Actions
-ARG GIT_VERSION_TAG=2.4.2-madnpc.1
+ARG GIT_VERSION_TAG=2.4.2-madnpc.2
 
 COPY ./scripts /home/steam/server/
 

@@ -1,7 +1,8 @@
 ---
 services:
   palworld:
-    image: thijsvanloef/palworld-server-docker:latest
+    image: madnpc/palworld-server-docker:2.4.2-madnpc.2
+    pull_policy: never
     restart: unless-stopped
     container_name: palworld-server
     stop_grace_period: 30s  # Set to however long you are willing to wait for the container to gracefully stop
