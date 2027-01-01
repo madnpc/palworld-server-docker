@@ -2,6 +2,20 @@
 
 从上游 2.4.2（9f644f5）开始维护。在本机 PalworldBuild WSL 的仓库目录运行以下命令。默认只构建本地镜像。
 
+## GitHub Actions 发布到阿里云
+
+首次在 [Actions](https://github.com/madnpc/palworld-server-docker/actions) 确认已启用工作流。在 [Actions Secrets](https://github.com/madnpc/palworld-server-docker/settings/secrets/actions) 添加两个仓库密钥。ACR_USERNAME 使用北京个人版实例的镜像登录用户名，ACR_PASSWORD 使用镜像仓库访问密码。建议仅授予目标仓库推送权限，限制发布标签的创建者。
+
+从自维护分支选择已审查的提交，每次发布用新的版本号。首次发布示例为
+
+```bash
+git switch madnpc/2.4.2
+git tag -a v2.4.2-madnpc.4 -m "Palworld 2.4.2-madnpc.4"
+git push origin refs/tags/v2.4.2-madnpc.4
+```
+
+仅新建格式为 `vX.Y.Z-madnpc.N` 的远端标签触发 ACR 工作流，四段均为数字。工作流构建 Linux AMD64 两个镜像，执行断网测试和临时卷测试，再推送到 `crpi-5iuh3e1kl6fp7sjz.cn-beijing.personal.cr.aliyuncs.com/madnpc/palworld-server-docker`。示例先推送 `2.4.2-madnpc.4-maintenance`，再推送 `2.4.2-madnpc.4`。不更新 latest，不部署服务器。凭据缺失导致失败时，配置后在对应运行页面选择 Re-run all jobs。
+
 ## 选择镜像
 
 下表按本机 Linux AMD64 的 Docker Image Size 计量，1 MB 为 100 万字节，不包括挂载的游戏文件、模组和存档。

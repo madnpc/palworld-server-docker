@@ -1,0 +1,71 @@
+name: Publish Palworld to Alibaba Cloud ACR
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+-madnpc.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'madnpc/palworld-server-docker' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REGISTRY: crpi-5iuh3e1kl6fp7sjz.cn-beijing.personal.cr.aliyuncs.com
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-madnpc\.[0-9]+$ ]] || exit 1
+          version=${GITHUB_REF_NAME#v}
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=$REGISTRY/madnpc/palworld-server-docker:$version" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build runtime and maintenance images
+        run: |
+          for target in runtime maintenance; do
+            tag=$IMAGE
+            if [[ "$target" == maintenance ]]; then tag=$IMAGE-maintenance; fi
+            docker build --platform linux/amd64 --target "$target" \
+              --build-arg "GIT_VERSION_TAG=$VERSION" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --tag "$tag" .
+          done
+
+      - name: Test both images offline with a temporary volume
+        run: |
+          bash smoke-test.sh "$IMAGE"
+          bash smoke-test.sh "$IMAGE-maintenance"
+          bash test-volume.sh "$IMAGE" "$IMAGE-maintenance"
+
+      - name: Publish tested images to ACR
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          : "${ACR_USERNAME:?Missing ACR_USERNAME secret}"
+          : "${ACR_PASSWORD:?Missing ACR_PASSWORD secret}"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$ACR_PASSWORD" | docker login "$REGISTRY" --username "$ACR_USERNAME" --password-stdin
+          unset ACR_PASSWORD ACR_USERNAME
+          # Publish runtime last so its presence signals that maintenance was pushed.
+          for tag in "$IMAGE-maintenance" "$IMAGE"; do
+            docker push "$tag"
+            echo "Published $tag" >> "$GITHUB_STEP_SUMMARY"
+          done
