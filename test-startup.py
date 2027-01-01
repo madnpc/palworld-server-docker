@@ -18,7 +18,6 @@ class Startup(unittest.TestCase):
         self.version = "42"
         self.fail = set()
         for ctx in (patch.object(app, "ROOT", self.root),
-                    patch.object(app, "PENDING", self.root / ".update-request"),
                     patch.dict(os.environ, {}, clear=True),
                     patch.object(app.subprocess, "run", self.download),
                     patch.object(app.subprocess, "check_output", self.query)):
@@ -61,84 +60,82 @@ class Startup(unittest.TestCase):
             (folder / ".DepotDownloader/2394012_43.manifest").write_text("fixture")
         return subprocess.CompletedProcess(cmd, int(tool in self.fail))
 
-    def boot(self, action="boot"):
+    def invoke(self, action="apply"):
         with patch.object(app.sys, "argv", ["install", action]):
             return app.main()
 
     def test_default_and_missing_acf(self):
-        self.boot()
+        self.invoke("install")
         (self.root / app.ACF).unlink()
         os.environ["UPDATE_ON_BOOT"] = "true"
-        self.boot()
+        self.invoke()
         self.assertEqual(self.calls, [])
 
-    def test_legacy_up_to_date(self):
+    def test_up_to_date(self):
         os.environ["UPDATE_ON_BOOT"] = "True"
-        self.boot()
+        self.invoke()
         self.assertEqual(self.calls, ["query"])
 
     def test_timeout_and_invalid_response(self):
         os.environ["UPDATE_ON_BOOT"] = "true"
         self.fail = {"query"}
-        self.boot()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.invoke()
         self.fail.clear()
         self.version = "invalid"
-        self.boot()
+        with self.assertRaises(ValueError):
+            self.invoke()
         self.assertEqual(self.calls, ["query", "query"])
         self.assertEqual(app.manifest(self.root), "42")
 
-    def test_scheduled_request_once(self):
+    def test_repeated_apply_downloads_once(self):
         self.version = "43"
-        app.PENDING.touch()
         for name in ("Pal/Saved/world", "Pal/Content/Paks/~mods/mod.pak", "backups/save"):
             f = self.root / name
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("keep")
-        self.boot()
-        self.boot()
-        self.assertEqual(self.calls, ["query", "steam"])
+        self.invoke()
+        self.invoke()
+        self.assertEqual(self.calls, ["query", "steam", "query"])
         self.assertEqual(app.manifest(self.root), "43")
         for name in ("Pal/Saved/world", "Pal/Content/Paks/~mods/mod.pak", "backups/save"):
             self.assertEqual((self.root / name).read_text(), "keep")
 
     def test_first_install_and_repair(self):
         (self.root / app.BINARY).unlink()
-        self.boot()
-        self.boot("repair")
+        self.invoke("install")
+        self.invoke("repair")
         self.assertEqual(self.calls, ["steam", "steam"])
 
     def test_existing_pin_offline(self):
         with patch.object(app, "TARGET", "42"):
-            self.boot()
+            self.invoke()
         self.assertEqual(self.calls, [])
 
     def test_one_fallback_without_second_login(self):
         self.version = "43"
         self.fail = {"steam"}
-        app.PENDING.touch()
-        self.boot()
+        self.invoke()
         self.assertEqual(self.calls, ["query", "steam", "depot"])
         self.assertEqual(app.manifest(self.root), "43")
 
     def test_failed_download_keeps_live_files(self):
         self.version = "43"
         self.fail = {"steam", "depot"}
-        app.PENDING.touch()
         with self.assertRaises(RuntimeError):
-            self.boot()
+            self.invoke()
         self.assertEqual(app.manifest(self.root), "42")
         self.assertEqual((self.root / app.BINARY).read_text(), "42")
 
     def test_publish_error_rolls_back(self):
         self.version = "43"
-        app.PENDING.touch()
         replace = os.replace
         def fail_on_manifest(src, dest):
             if dest == self.root / app.ACF:
                 raise OSError("simulated full disk")
             replace(src, dest)
         with patch.object(app.os, "replace", fail_on_manifest), self.assertRaises(OSError):
-            self.boot()
+            self.invoke()
         for f in (app.BINARY, app.LAUNCHER):
             self.assertEqual((self.root / f).read_text(), "42")
         self.assertEqual(app.manifest(self.root), "42")

@@ -20,6 +20,7 @@ mkdir -p /palworld/Pal/Binaries/Linux
 cp /bin/true /palworld/Pal/Binaries/Linux/PalServer-Linux-Shipping
 printf '#!/bin/sh\nid -u > /palworld/ran\n' >/palworld/PalServer.sh
 chmod 755 /palworld/PalServer.sh
+chown -R steam:steam /palworld
 timeout 25 ./init.sh
 test "$(cat /palworld/ran)" = 1000
 grep -q 'bEnableInvaderEnemy=False' /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini
@@ -32,31 +33,113 @@ test -s "$SSL_CERT_FILE"
 test "$(stat -c %a /home/steam/.mitmproxy/mitmproxy-ca.pem)" = 600
 openssl verify -CAfile "$SSL_CERT_FILE" /home/steam/.mitmproxy/mitmproxy-ca.pem
 TEST
-# Real entrypoint, dummy game, failing tools. No access to a production volume.
-run -e UPDATE_ON_BOOT=true -e LOG_FILTER_ENABLED=false -e ENABLE_PLAYER_LOGGING=false -e BACKUP_ENABLED=false <<'TEST'
+# Even legacy settings must not initiate a download on start.
+run -e UPDATE_ON_BOOT=true -e AUTO_UPDATE_ENABLED=true -e LOG_FILTER_ENABLED=false -e ENABLE_PLAYER_LOGGING=false <<'TEST'
 set -eu
-mkdir -p /palworld/steamapps /palworld/Pal/Binaries/Linux
+mkdir -p /palworld/Pal/Binaries/Linux
 cp /bin/true /palworld/Pal/Binaries/Linux/PalServer-Linux-Shipping
-printf '#!/bin/sh\necho started >>/palworld/ran\n' >/palworld/PalServer.sh
+printf '#!/bin/sh\necho started >>/palworld/ran\nsleep 1\n' >/palworld/PalServer.sh
 chmod 755 /palworld/PalServer.sh
-echo '"2394012" { "manifest" "42" }' >/palworld/steamapps/appmanifest_2394010.acf
-cat >/usr/local/bin/curl <<'CURL'
-#!/bin/sh
-echo '{"data":{"2394010":{"depots":{"2394012":{"manifests":{"public":{"gid":"43"}}}}}}}'
-CURL
-for tool in /home/steam/steamcmd/steamcmd.sh /usr/local/bin/DepotDownloader; do
+chown -R steam:steam /palworld
+for tool in /home/steam/steamcmd/steamcmd.sh /usr/local/bin/DepotDownloader /usr/local/bin/curl; do
     printf '#!/bin/sh\necho failed >>/palworld/attempts\nexit 1\n' > "$tool"
+    chmod 755 "$tool"
 done
-chmod 755 /usr/local/bin/curl /home/steam/steamcmd/steamcmd.sh /usr/local/bin/DepotDownloader
-timeout 20 ./init.sh
+timeout 15 palctl start
 test "$(cat /palworld/ran)" = started
-test "$(wc -l </palworld/attempts)" = 2
-grep -q '"42"' /palworld/steamapps/appmanifest_2394010.acf
+grep -q 'palctl update check' crontab
+grep -q 'palctl backup create' crontab
 mv /palworld/PalServer.sh /tmp/mock-game
 rc=0
-timeout 20 ./init.sh || rc=$?
+timeout 15 palctl start || rc=$?
 test "$rc" = 2
-test "$(wc -l </palworld/attempts)" = 4
-test "$(wc -l </palworld/ran)" = 1
-echo "Offline fallback and failed first install: OK"
+test ! -e /palworld/attempts
+rc=0
+timeout 15 palctl update install || rc=$?
+test "$rc" = 2
+test "$(wc -l </palworld/attempts)" = 2
+echo "Start and installer separation: OK"
+TEST
+run <<'TEST'
+set -eu
+mkdir -p /palworld
+cd /palworld
+world=Pal/Saved/SaveGames/0/world
+mkdir -p "$world/backup"
+echo original > "$world/Level.sav"
+echo previous > "$world/backup/test"
+chown -R steam:steam /palworld
+palctl saves list | grep world
+file=$(palctl backup create)
+palctl backup list | grep -F "$file"
+palctl backup verify "$file"
+echo changed > "$world/Level.sav"
+reject() { if "$@"; then echo "Expected failure: $*" >&2; exit 1; fi; }
+reject palctl saves restore "$file"
+(
+    exec 8</palworld
+    flock -sn 8
+    reject palctl saves restore "$file" --confirm
+    reject palctl update apply
+    reject palctl backup create
+)
+test "$(cat "$world/Level.sav")" = changed
+palctl saves restore "$file" --confirm
+test "$(cat "$world/Level.sav")" = original
+test "$(cat backups/before-restore-*/Saved/SaveGames/0/world/Level.sav)" = changed
+test ! -e "$world/backup/test"
+reject palctl backup verify "../$file"
+python3 - <<'PY'
+import tarfile
+with tarfile.open("backups/unsafe.tar.gz","w:gz") as tar:
+    tar.addfile(tarfile.TarInfo("Saved/../../outside"))
+PY
+reject palctl saves restore unsafe.tar.gz --confirm
+test ! -e outside
+echo invalid >>"backups/$file"
+reject palctl backup verify "$file"
+reject palctl saves restore "$file" --confirm
+test "$(cat "$world/Level.sav")" = original
+# Old archives have no checksum. Verify and restore without requiring a live API.
+tar -czf backups/legacy.tar.gz Pal/Saved --transform="s,^Pal/,,"
+palctl backup verify legacy.tar.gz
+palctl saves restore legacy.tar.gz --confirm
+test "$(cat "$world/Level.sav")" = original
+touch -d '5 days ago' "backups/$file"
+second=$(backup)
+palctl backup prune 2
+test -f "backups/$file"
+palctl backup prune 2 --confirm
+test ! -e "backups/$file"
+test -f "backups/$second"
+test -f backups/unsafe.tar.gz
+echo "Storage lifecycle: OK"
+TEST
+run <<'TEST'
+set -eu
+# A game holding the shared lock must flush before the backup is created.
+mkdir -p /palworld/Pal/Saved/SaveGames/0/test
+chown -R steam:steam /palworld
+python3 - <<'MOCK' &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+class Mock(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == '/v1/api/save'
+        Path('/palworld/Pal/Saved/SaveGames/0/test/Level.sav').write_text('saved')
+        self.send_response(200)
+        self.end_headers()
+with HTTPServer(('127.0.0.1',8212),Mock) as server:
+    Path('/tmp/ready').touch()
+    server.handle_request()
+MOCK
+pid=$!
+for i in {1..50}; do if test -f /tmp/ready; then break; fi; sleep .1; done
+exec 8</palworld
+flock -sn 8
+file=$(palctl backup create)
+wait "$pid"
+palctl backup verify "$file"
+test "$(tar -xOzf "/palworld/backups/$file" Saved/SaveGames/0/test/Level.sav)" = saved
+echo "Online save before backup: OK"
 TEST

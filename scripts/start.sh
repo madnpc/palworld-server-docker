@@ -11,15 +11,12 @@ cd /palworld || exit
 # Get the architecture using dpkg
 architecture=$(dpkg --print-architecture)
 
-python3 /home/steam/server/server_install.py boot || exit $?
+if [[ ! -s PalServer.sh || ! -x PalServer.sh || ! -s Pal/Binaries/Linux/PalServer-Linux-Shipping || ! -x Pal/Binaries/Linux/PalServer-Linux-Shipping ]]; then
+    LogError "Local game missing. Run palctl update install before start."
+    exit 2
+fi
 
 STARTCOMMAND=("./PalServer.sh")
-
-#Validate Installation
-if ! fileExists "${STARTCOMMAND[0]}"; then
-    LogError "Server Not Installed Properly"
-    exit 1
-fi
 
 # Check if the architecture is arm64
 if [ "$architecture" == "arm64" ]; then
@@ -61,16 +58,10 @@ if [ "${DISABLE_GENERATE_SETTINGS,,}" = true ]; then
   # shellcheck disable=SC2143
   if [ ! "$(grep -s '[^[:space:]]' /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini)" ]; then
       LogAction "GENERATING CONFIG"
-      # Server will generate all ini files after first run.
-      if [ "$architecture" == "arm64" ]; then
-          timeout --preserve-status 15s ./PalServer-arm64.sh 1> /dev/null
-      else
-          timeout --preserve-status 15s ./PalServer.sh 1> /dev/null
-      fi
-
-      # Wait for shutdown
-      sleep 5
-      cp /palworld/DefaultPalWorldSettings.ini /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini
+      # Bootstrap from the local template without launching a second game process.
+      cfg=/palworld/Pal/Saved/Config/LinuxServer
+    mkdir -p "$cfg" || exit 1
+    cp /palworld/DefaultPalWorldSettings.ini "$cfg/PalWorldSettings.ini" || exit 1
   fi
 else
   LogAction "GENERATING CONFIG"
@@ -82,37 +73,6 @@ if [ "${DISABLE_GENERATE_ENGINE,,}" = false ]; then
     /home/steam/server/compile-engine.sh || exit
 fi
 
-LogAction "GENERATING CRONTAB"
-truncate -s 0  "/home/steam/server/crontab"
-
-if [ "${BACKUP_ENABLED,,}" = true ]; then
-    LogInfo "BACKUP_ENABLED=${BACKUP_ENABLED,,}"
-    LogInfo "Adding cronjob for auto backups"
-    echo "$BACKUP_CRON_EXPRESSION bash /usr/local/bin/backup" >> "/home/steam/server/crontab"
-    supercronic -quiet -test -no-reap "/home/steam/server/crontab" || exit
-fi
-
-if [ "${AUTO_UPDATE_ENABLED,,}" = true ]; then
-    LogInfo "AUTO_UPDATE_ENABLED=${AUTO_UPDATE_ENABLED,,}"
-    LogInfo "Adding cronjob for auto updating"
-    echo "$AUTO_UPDATE_CRON_EXPRESSION bash /usr/local/bin/update" >> "/home/steam/server/crontab"
-    supercronic -quiet -test -no-reap "/home/steam/server/crontab" || exit
-fi
-
-if [ "${AUTO_REBOOT_ENABLED,,}" = true ] && [ "${REST_API_ENABLED,,}" = true ]; then
-    LogInfo "AUTO_REBOOT_ENABLED=${AUTO_REBOOT_ENABLED,,}"
-    LogInfo "Adding cronjob for auto rebooting via REST API"
-    echo "$AUTO_REBOOT_CRON_EXPRESSION bash /home/steam/server/auto_reboot.sh" >> "/home/steam/server/crontab"
-    supercronic -quiet -test -no-reap "/home/steam/server/crontab" || exit
-fi
-
-if [ -s "/home/steam/server/crontab" ]; then
-    supercronic -passthrough-logs -no-reap "/home/steam/server/crontab" &
-    LogInfo "Cronjobs started"
-else
-    LogInfo "No Cronjobs found"
-fi
-
 # Configure RCON settings.
 # DEPRECATED: RCON will be removed in a future release.
 cat >/home/steam/server/rcon.yaml  <<EOL
@@ -121,13 +81,10 @@ default:
   password: "${ADMIN_PASSWORD}"
 EOL
 
-CHILD_PIDS=()
+/home/steam/server/schedule.sh &
+CHILD_PIDS=($!)
 if PlayerLogging_isEnabled; then
-    if [[ "$(id -u)" -eq 0 ]]; then
-        su steam -c /home/steam/server/player_logging.sh &
-    else
-        /home/steam/server/player_logging.sh &
-    fi
+    /home/steam/server/player_logging.sh &
     CHILD_PIDS+=($!)
 fi
 
@@ -136,11 +93,13 @@ DiscordMessage "Start" "${DISCORD_PRE_START_MESSAGE}" "success" "${DISCORD_PRE_S
 
 echo "${STARTCOMMAND[*]}"
 "${STARTCOMMAND[@]}"
+game_status=$?
 
 LogAction "Ending Server"
 if [ ${#CHILD_PIDS[@]} -ne 0 ]; then
-    wait "${CHILD_PIDS[@]}"
+    kill "${CHILD_PIDS[@]}" 2>/dev/null || true
+    wait "${CHILD_PIDS[@]}" 2>/dev/null || true
 fi
 
 DiscordMessage "Stop" "${DISCORD_POST_SHUTDOWN_MESSAGE}" "failure" "${DISCORD_POST_SHUTDOWN_MESSAGE_ENABLED}" "${DISCORD_POST_SHUTDOWN_MESSAGE_URL}"
-exit 0
+exit "$game_status"

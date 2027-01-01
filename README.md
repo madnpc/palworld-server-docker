@@ -1,3 +1,9 @@
+# madnpc · Palworld Docker
+
+本分支使用独立的启动、更新、备份和存档命令。请按 [本地构建与运维手册](MADNPC.md) 操作。下方保留上游资料供参考，镜像地址和启动行为与本分支有差异。
+
+---
+
 # Palworld Dedicated Server Docker
 
 [![Release](https://img.shields.io/github/v/release/thijsvanloef/palworld-server-docker)](https://github.com/thijsvanloef/palworld-server-docker/releases)

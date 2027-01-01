@@ -3,7 +3,7 @@
 从上游 2.4.2（9f644f5）开始维护。在本机 PalworldBuild WSL 的仓库目录运行以下命令。默认只构建本地镜像。
 
 ```bash
-image=madnpc/palworld-server-docker:2.4.2-madnpc.2
+image=madnpc/palworld-server-docker:2.4.2-madnpc.3
 docker build --platform linux/amd64 -t "$image" .
 bash smoke-test.sh "$image"
 ```
@@ -18,31 +18,63 @@ bash smoke-test.sh "$image"
 - 构建上下文仅包含脚本、锁文件与 Dockerfile。请勿加入真实配置、令牌、证书或存档。社区自动暂停模式在启动时生成本地 CA，代理只监听容器回环地址。
 - 镜像锁定范围不包含运行时 Steam 游戏更新、挂载的模组或外部服务。发布前应另行检查运行参数和游戏版本，使用新标签，并保留上一版镜像以便回滚。
 
-## 启动和更新（2.4.2-madnpc.2）
+## 2.4.2-madnpc.3 运维命令
 
-建议将已有 .env 中的 UPDATE_ON_BOOT 和 AUTO_UPDATE_ENABLED 都设为 false，普通重启只启动已安装的游戏。Compose 示例使用本地镜像，禁止自动拉取。旧环境变量优先于镜像默认值。
+一份镜像提供四组命令。默认入口为 `palctl start`，只启动现有游戏。旧的 `UPDATE_ON_BOOT` 和 `AUTO_UPDATE_WARN_MINUTES` 不再生效。即使设置了固定版本，启动也不会调用更新器。首次安装和版本切换都需要显式操作。原版启动脚本没有共享锁，升级前请先停掉旧容器。
 
-| 场景 | 实际行为 |
-| --- | --- |
-| 本地启动脚本及 Linux 主程序存在、非空且可执行 | 默认直接启动，缺少 ACF 也可启动。首次缺少程序时仍需联网安装。 |
-| UPDATE_ON_BOOT=true | 读取 ACF 中 2394012 的 manifest，查询 api.steamcmd.net 对应分支，curl 最多等待 6 秒。版本相同、查不到、清单无效均跳过。 |
-| AUTO_UPDATE_ENABLED=true | 通过原有 cron 计划检查。确认有新版后按原设置倒计时，备份成功才请求停服。重启后重新检查一次。需要 REST API 与容器自动重启策略。 |
-| TARGET_MANIFEST_ID 非空 | 明确指定的版本优先。已匹配时直接启动。切换版本需 Steam 凭据，切换失败则退出。 |
-| 显式 repair | 在空临时目录重新下载并执行完整校验。只有此模式主动加 validate。 |
+### 安装与启动
 
-SteamCMD 在真正调用时仍可能自更新。每个下载器限时 900 秒，超时后有 15 秒退出宽限。USE_DEPOT_DOWNLOADER=true 可直接使用备用工具。实际更新会延长停服时间，需为临时副本和下载预留额外磁盘空间。SteamCMD 更新从本机游戏副本开始，备用工具从空目录开始。安装脚本不复制 Pal/Saved、backups 和常见模组目录，不删除新版本未包含的旧文件。发布按文件替换，最后更换 ACF。文件操作异常时尝试回滚，突然断电或强杀进程没有完整事务保证。建议更新前另备份游戏和存档。
-
-以下命令在已部署此版本的环境中使用。check 退出码 0 表示有更新，1 表示已是目标版本，2 表示无法确定。update 只有发现差异才会安排停服。repair 必须先停止同一数据卷上的游戏，按实际 PUID、PGID 调整用户。
+Compose 示例只使用本地镜像。检查挂载路径、管理员密码和 PUID/PGID，确保数据目录归对应用户所有。仅空目录首次安装需要第一条命令。
 
 ```bash
-docker compose exec -u steam palworld python3 /home/steam/server/server_install.py check
-docker compose exec -u steam palworld update
+docker compose run --rm --no-deps palworld update install
+docker compose up -d palworld
+docker compose exec palworld palctl help
 ```
+
+### 版本检查与更新
+
+`update check` 只读。返回 0 有更新，1 已是目标版本，2 查询失败或清单不完整。自动检查开关 `AUTO_UPDATE_ENABLED=true` 仅按计划记日志，不会关服。启动后旧版 `update` 别名默认也只检查版本。
+
+```bash
+docker compose exec palworld palctl update check
+```
+
+确认需要更新时，依次执行以下操作。备份或更新失败应先读日志，再决定是否重启。不要与不使用本版锁的其他程序同时写同一目录。
 
 ```bash
 docker compose stop palworld
-docker compose run --rm --no-deps -u steam --entrypoint python3 palworld /home/steam/server/server_install.py repair
-docker compose up -d --no-deps palworld
+docker compose run --rm --no-deps palworld backup create
+docker compose run --rm --no-deps palworld update apply
+docker compose up -d palworld
 ```
 
-离线测试使用模拟的版本接口、下载器和游戏入口。未实测真实 Steam 下载、带存档升级、内测分支、固定版本或 ARM64。
+`update repair` 用于缺失清单或损坏安装，必须停服。该操作会全量下载及校验。切换固定版本时将 TARGET_MANIFEST_ID 和所需 Steam 登录信息通过私有环境文件传入维护容器。下载器仍可能自行升级。版本检查使用 api.steamcmd.net，下载器各限时 900 秒。临时目录需要额外空间。发布按文件替换，遇到普通文件操作错误会尝试回滚，强杀或断电不保证事务完整性。
+
+### 备份
+
+```bash
+docker compose exec palworld palctl backup create
+docker compose exec palworld palctl backup list
+docker compose exec palworld palctl backup verify "$FILE"
+docker compose exec palworld palctl backup prune 30
+```
+
+FILE 使用 list 中的文件名。在线备份在游戏容器中执行，先调用本地 REST 保存，失败则停止。在线备份期间游戏仍可能写盘，重要维护建议停服备份。停服后用 `docker compose run --rm --no-deps palworld backup create`。默认定时备份仍由 BACKUP_ENABLED 控制，计划表达式使用五段数字格式。清理默认预览，追加 `--confirm` 才执行。开启 DELETE_OLD_BACKUPS 后定时任务在备份成功后执行清理。仅清理本版命名且有校验文件的旧包，保留最新一份，不清理旧版包和恢复前目录。
+
+### 存档与恢复
+
+```bash
+docker compose exec palworld palctl saves list
+docker compose exec palworld palctl saves flush
+docker compose stop palworld
+docker compose run --rm --no-deps palworld backup verify "$FILE"
+docker compose run --rm --no-deps palworld saves restore "$FILE" --confirm
+docker compose up -d palworld
+```
+
+恢复范围为整个 Pal/Saved，包括所有世界和配置。启动时环境变量仍可覆盖配置。压缩包排除游戏内置的 backup 子目录。新版要求 SHA256，旧版无校验文件时只检查内容结构，务必使用可信来源。恢复先解压到临时目录，再把原 Saved 移至 backups/before-restore-*/Saved。保留目录和 Saved 需要位于同一文件系统，若单独挂载 backups 请先在隔离环境验证。更新、恢复与运行锁依赖支持 flock 的本地卷。
+
+### 验证范围
+
+`bash test-volume.sh "$image"` 用临时卷验证运行时拒绝其他容器更新或恢复。未对真实世界存档、真实 Steam 升级、内测分支或 ARM64 做端到端验证。

@@ -93,7 +93,6 @@ ENV HOME=/home/steam \
     SERVER_PASSWORD= \
     SERVER_NAME= \
     ADMIN_PASSWORD= \
-    UPDATE_ON_BOOT=false \
     RCON_ENABLED=false \
     RCON_PORT=25575 \
     QUERY_PORT=27015 \
@@ -107,7 +106,6 @@ ENV HOME=/home/steam \
     BACKUP_CRON_EXPRESSION="0 0 * * *" \
     AUTO_UPDATE_ENABLED=false \
     AUTO_UPDATE_CRON_EXPRESSION="0 * * * *" \
-    AUTO_UPDATE_WARN_MINUTES=30 \
     AUTO_REBOOT_ENABLED=false \
     AUTO_REBOOT_WARN_MINUTES=5 \
     AUTO_REBOOT_EVEN_IF_PLAYERS_ONLINE=false \
@@ -176,14 +174,12 @@ ENV BOX64_DYNAREC_STRONGMEM=1 \
     BOX64_DYNAREC_X87DOUBLE=0
 
 # Passed from Github Actions
-ARG GIT_VERSION_TAG=2.4.2-madnpc.2
+ARG GIT_VERSION_TAG=2.4.2-madnpc.3
 
 COPY ./scripts /home/steam/server/
 
 RUN chmod -R go-w /home/steam/server && chmod +x /home/steam/server/*.sh && \
-    mv /home/steam/server/backup.sh /usr/local/bin/backup && \
-    mv /home/steam/server/update.sh /usr/local/bin/update && \
-    mv /home/steam/server/restore.sh /usr/local/bin/restore && \
+    for cmd in palctl backup update restore; do ln -s /home/steam/server/palctl.sh /usr/local/bin/$cmd; done && \
     ln -sf /home/steam/server/rest_api.sh /usr/local/bin/rest-cli
 
 # AUTO_PAUSE
@@ -207,4 +203,5 @@ HEALTHCHECK --start-period=5m \
     CMD pgrep "PalServer-Linux" > /dev/null || exit 1
 
 EXPOSE ${PORT} ${RCON_PORT}
-ENTRYPOINT ["/home/steam/server/init.sh"]
+ENTRYPOINT ["/usr/local/bin/palctl"]
+CMD ["start"]

@@ -1,4 +1,4 @@
-"""Local-first Palworld startup. Version queries never install or remove files."""
+"""Explicit offline installation and updates. Version queries never install or remove files."""
 import argparse
 import filecmp
 import fcntl
@@ -15,7 +15,6 @@ ROOT = Path("/palworld")
 ACF = Path("steamapps/appmanifest_2394010.acf")
 BINARY = Path("Pal/Binaries/Linux/PalServer-Linux-Shipping")
 LAUNCHER = Path("PalServer.sh")
-PENDING = ROOT / ".update-request"
 STEAM = Path("/home/steam/steamcmd")
 API = "https://api.steamcmd.net/v1/info/2394010"
 TARGET = os.getenv("TARGET_MANIFEST_ID", "")
@@ -69,7 +68,7 @@ def check():
 
 def preserve(path):
     return path.parts[:2] == ("Pal", "Saved") or path.parts[0] in {
-        "backups", "mods", "Mods", ".DepotDownloader", ".update-request"
+        "backups", "mods", "Mods", ".DepotDownloader"
     } or "~mods" in path.parts or "LogicMods" in path.parts
 
 
@@ -218,31 +217,34 @@ def notify(phase, status):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["check", "boot", "repair"])
+    parser = argparse.ArgumentParser(prog="palctl update")
+    parser.add_argument("action", choices=["check", "install", "apply", "repair"], nargs="?", default="check")
     action = parser.parse_args().action
+    lock = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        mode = fcntl.LOCK_SH if action == "check" else fcntl.LOCK_EX
+        fcntl.flock(lock, mode | fcntl.LOCK_NB)
+        return perform(action)
+    finally:
+        os.close(lock)
+
+
+def perform(action):
     if action == "check":
         return check()
     ready = installed(ROOT)
-    pending = PENDING.exists()
-    if pending and action == "boot":
-        PENDING.unlink()
-    repair = action == "repair"
-    if ready and not repair:
-        if not (pending or TARGET or os.getenv("UPDATE_ON_BOOT", "").lower() == "true"):
-            log("Starting local installation without Steam.")
-            return 0
-        try:
-            if check() != 0:
-                return 0
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            if TARGET:
-                raise
-            log("Version check unavailable; starting local installation.")
-            return 0
+    if action == "install" and ready:
+        log("Already installed; use update apply or repair.")
+        return 0
+    if action == "apply":
+        if not ready:
+            raise RuntimeError("No installation; use update install")
+        status = check()
+        if status:
+            return 0 if status == 1 else status
     notify("PRE", "in-progress")
     try:
-        install(repair, manifest(ROOT) if ready and not repair else None)
+        install(action == "repair", manifest(ROOT) if action == "apply" else None)
     except Exception:
         notify("POST", "failure")
         raise
@@ -252,17 +254,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        lock = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            sys.exit("Installation already in progress.")
         sys.exit(main())
+    except BlockingIOError:
+        sys.exit("Stop the game and other maintenance jobs first.")
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
-        # Never log subprocess arguments: pinned installs may use credentials.
         detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
         log(f"Update failed ({detail}).")
-        if sys.argv[1:] == ["boot"] and installed(ROOT) and not TARGET:
-            log("Starting previous installation.")
-            sys.exit(0)
         sys.exit(2)

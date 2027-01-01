@@ -1,7 +1,7 @@
 ---
 services:
   palworld:
-    image: madnpc/palworld-server-docker:2.4.2-madnpc.2
+    image: madnpc/palworld-server-docker:2.4.2-madnpc.3
     pull_policy: never
     restart: unless-stopped
     container_name: palworld-server
