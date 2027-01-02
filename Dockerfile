@@ -87,7 +87,7 @@ RUN set -eu; \
     apt_snapshot() { apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt -o Dir::Etc::SourceList=/tmp/debian.list -o Dir::Etc::SourceParts=- -o Acquire::Retries=3 -o APT::Update::Error-Mode=any "$@"; }; \
     apt_snapshot update; \
     apt_snapshot install -y --no-install-recommends \
-        ca-certificates curl gettext-base jo jq netcat-traditional procps python3 tzdata; \
+        ca-certificates curl gettext-base jo jq netcat-traditional procps python3 tzdata xdg-user-dirs; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 1000 steam; \
     useradd -u 1000 -g steam -m -s /bin/bash steam
@@ -199,7 +199,7 @@ ENV BOX64_DYNAREC_STRONGMEM=1 \
     BOX64_DYNAREC_X87DOUBLE=0
 
 # Passed from Github Actions
-ARG GIT_VERSION_TAG=2.4.2-madnpc.4
+ARG GIT_VERSION_TAG=2.4.2-madnpc.5
 
 COPY ./scripts /home/steam/server/
 

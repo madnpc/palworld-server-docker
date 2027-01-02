@@ -14,7 +14,6 @@ fi
 if [ "${LOG_FILTER_ENABLED,,}" = true ]; then
     # Remove old FIFO to prevent deadlock on restart
     rm -f "${PalServerLog_fifo}"
-    exec > >(python3 /home/steam/server/pal_logger.py) 2>&1
 fi
 
 # Shared data lock permits online backups, but excludes maintenance.
@@ -24,6 +23,14 @@ if [ "$(id -u)" = 0 ]; then
     ./prepare-user.sh existing || exit 1
 elif [ "$(id -g)" = 0 ]; then
     exit 1
+fi
+# Resolve PUID/PGID first. Create the private FIFO as the game user from the start.
+if [ "${LOG_FILTER_ENABLED,,}" = true ]; then
+    logger_cmd=(python3 /home/steam/server/pal_logger.py)
+    if [ "$(id -u)" = 0 ]; then
+        logger_cmd=(setpriv --reuid=steam --regid=steam --init-groups "${logger_cmd[@]}")
+    fi
+    exec > >("${logger_cmd[@]}" 8<&-) 2>&1
 fi
 if [ ! -d /palworld/Pal ]; then
     LogError "Local installation missing. Run palctl update install first."

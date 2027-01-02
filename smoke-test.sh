@@ -38,6 +38,39 @@ test "$(cat /palworld/ran)" = 1000
 grep -q 'bEnableInvaderEnemy=False' /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini
 test "$(stat -c %a rcon.yaml)" = 600
 TEST
+# Exercise the real logger with both default and remapped game accounts.
+for uid in 1000 12001; do
+    run -e PUID="$uid" -e PGID="$uid" -e LOG_FILTER_ENABLED=true -e ENABLE_PLAYER_LOGGING=false -e BACKUP_ENABLED=false -e AUTO_UPDATE_ENABLED=false <<'TEST'
+mkdir -p /palworld/Pal/Binaries/Linux
+cp /bin/true /palworld/Pal/Binaries/Linux/PalServer-Linux-Shipping
+cat >/palworld/PalServer.sh <<'GAME'
+#!/bin/bash
+set -eu
+fifo=/home/steam/server/.palserver_log_fifo
+for i in {1..100}; do
+    if [ -p "$fifo" ]; then break; fi
+    sleep .05
+done
+test -p "$fifo"
+test "$(stat -c '%u:%g:%a' "$fifo")" = "$PUID:$PGID:600"
+test -n "$(xdg-user-dir DOCUMENTS)"
+printf 'LOG:fifo-write-ok\nLOG_FLUSH\n' > "$fifo"
+touch /palworld/checked
+GAME
+chmod 755 /palworld/PalServer.sh
+chown -R "$PUID:$PGID" /palworld
+mkfifo -m 600 .palserver_log_fifo
+timeout 25 ./init.sh >/tmp/start.log 2>&1 || { cat /tmp/start.log; exit 1; }
+test -f /palworld/checked
+for i in {1..50}; do
+    if grep -q fifo-write-ok /tmp/start.log; then break; fi
+    sleep .05
+done
+grep -q fifo-write-ok /tmp/start.log
+if grep -Eq 'Permission denied|Failed to flush|xdg-user-dir:.*not found' /tmp/start.log; then exit 1; fi
+echo "Logger and XDG (uid $PUID): OK"
+TEST
+done
 run -e COMMUNITY=true -e AUTO_PAUSE_ENABLED=true <<'TEST'
 if ! command -v mitmdump; then
     rc=0

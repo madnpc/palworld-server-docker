@@ -10,15 +10,15 @@
 
 ```bash
 git switch madnpc/2.4.2
-git tag -a v2.4.2-madnpc.4 -m "Palworld 2.4.2-madnpc.4"
-git push origin refs/tags/v2.4.2-madnpc.4
+git tag -a v2.4.2-madnpc.5 -m "Palworld 2.4.2-madnpc.5"
+git push origin refs/tags/v2.4.2-madnpc.5
 ```
 
-仅新建格式为 `vX.Y.Z-madnpc.N` 的远端标签触发 ACR 工作流，四段均为数字。工作流构建 Linux AMD64 两个镜像，执行断网测试和临时卷测试，再推送到 `crpi-5iuh3e1kl6fp7sjz.cn-beijing.personal.cr.aliyuncs.com/madnpc/palworld-server-docker`。示例先推送 `2.4.2-madnpc.4-maintenance`，再推送 `2.4.2-madnpc.4`。不更新 latest，不部署服务器。凭据缺失导致失败时，配置后在对应运行页面选择 Re-run all jobs。
+仅新建格式为 `vX.Y.Z-madnpc.N` 的远端标签触发 ACR 工作流，四段均为数字。工作流构建 Linux AMD64 两个镜像，执行断网测试和临时卷测试，再推送到 `crpi-5iuh3e1kl6fp7sjz.cn-beijing.personal.cr.aliyuncs.com/madnpc/palworld-server-docker`。示例先推送 `2.4.2-madnpc.5-maintenance`，再推送 `2.4.2-madnpc.5`。不更新 latest，不部署服务器。凭据缺失导致失败时，配置后在对应运行页面选择 Re-run all jobs。
 
 ## 选择镜像
 
-下表按本机 Linux AMD64 的 Docker Image Size 计量，1 MB 为 100 万字节，不包括挂载的游戏文件、模组和存档。
+以下体积和压缩数据为 .4 实测值，供 .5 参考。.5 补回 xdg-user-dir，日志管道由游戏用户创建，权限为 0600。下表按本机 Linux AMD64 的 Docker Image Size 计量，1 MB 为 100 万字节，不包括挂载的游戏文件、模组和存档。
 
 | 标签后缀 | 大小 | 适用场景 |
 | --- | ---: | --- |
@@ -31,7 +31,7 @@ git push origin refs/tags/v2.4.2-madnpc.4
 运行版与维护版共享前 14 层，保存两者只需约 313 MB。用 docker save 一起导出并经 gzip -1n 压缩后约 134 MB，单独运行版约 81 MB。导入前核对对应的 .sha256 文件。仅开现有服时可只加载运行版。
 
 ```bash
-image=madnpc/palworld-server-docker:2.4.2-madnpc.4
+image=madnpc/palworld-server-docker:2.4.2-madnpc.5
 docker build --platform linux/amd64 -t "$image" .
 docker build --platform linux/amd64 --target maintenance -t "$image-maintenance" .
 bash smoke-test.sh "$image"
@@ -53,7 +53,7 @@ bash smoke-test.sh "$image-full"
 - 构建上下文仅包含脚本、锁文件与 Dockerfile。请勿加入真实配置、令牌、证书或存档。社区自动暂停模式在启动时生成本地 CA，代理只监听容器回环地址。
 - 镜像锁定范围不包含运行时 Steam 游戏更新、挂载的模组或外部服务。发布前应另行检查运行参数和游戏版本，使用新标签，并保留上一版镜像以便回滚。
 
-## 2.4.2-madnpc.4 运维命令
+## 2.4.2-madnpc.5 运维命令
 
 运行和维护服务共享同一数据卷和命令入口。默认入口为 `palctl start`，只启动现有游戏。旧的 `UPDATE_ON_BOOT` 和 `AUTO_UPDATE_WARN_MINUTES` 不再生效。即使设置了固定版本，启动也不会调用更新器。首次安装和版本切换都需要显式操作。原版启动脚本没有共享锁，升级前请先停掉旧容器。
 

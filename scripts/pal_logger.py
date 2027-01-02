@@ -14,21 +14,8 @@ POLL_PERIOD = int(os.environ.get('PLAYER_LOGGING_POLL_PERIOD', 5))
 TIMEOUT = POLL_PERIOD + 5
 LOG_FORMAT_TYPE = os.environ.get('LOG_FORMAT_TYPE', 'default').lower()
 
-# Setup FIFO
-if os.path.exists(FIFO_PATH):
-    try:
-        os.remove(FIFO_PATH)
-    except OSError:
-        pass
-try:
-    os.mkfifo(FIFO_PATH)
-    # Use 0o600 to restrict access to the owner only.
-    # The owner will be updated to 'steam' by init.sh via chown, ensuring correct access permissions.
-    # We avoid 0o666 to prevent security warnings (e.g. CodeFactor).
-    os.chmod(FIFO_PATH, 0o600)
-except OSError as e:
-    if e.errno != errno.EEXIST:
-        raise
+# init.sh clears stale pipes and launches this process as the game user.
+os.mkfifo(FIFO_PATH, 0o600)
 
 # Open FIFO in non-blocking mode for reading
 # We need to open read-write to avoid EOF when the writer closes.
